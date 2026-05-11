@@ -45,16 +45,20 @@ public class SubmissionService {
     public Submission submit(UUID userId, SubmissionRequest request) {
         SubmissionContext context = createSubmission(userId, request);
 
-        List<TestCaseResult> testResults = runTests(userId, context, request.code());
+        try {
+            List<TestCaseResult> testResults = runTests(userId, context, request.code());
+            Submission saved = finalizeSubmission(context.submissionId(), testResults);
 
-        Submission saved = finalizeSubmission(context.submissionId(), testResults);
+            int passedCount = (int) testResults.stream().filter(TestCaseResult::passed).count();
+            progressService.sendProgress(userId, ExecutionProgressMessage.finished(
+                context.assignmentId().toString(), testResults.size(), passedCount, saved.getFeedback()
+            ));
 
-        int passedCount = (int) testResults.stream().filter(TestCaseResult::passed).count();
-        progressService.sendProgress(userId, ExecutionProgressMessage.finished(
-            context.assignmentId().toString(), testResults.size(), passedCount, saved.getFeedback()
-        ));
-
-        return saved;
+            return saved;
+        } catch (Exception ex) {
+            markFailed(context.submissionId(), ex);
+            throw ex;
+        }
     }
 
     // Phase 1: validate attempt limit and create submission record.
@@ -213,6 +217,28 @@ public class SubmissionService {
             }
         }
         return sb.toString().trim();
+    }
+
+    // If code execution or result persistence fails, mark the submission as ERROR
+    // so the RUNNING row does not sit in the DB forever.
+    private void markFailed(UUID submissionId, Exception ex) {
+        if (submissionId == null) {
+            return;
+        }
+        try {
+            transactionTemplate.execute(status -> {
+                Submission submission = submissionRepository.findById(submissionId)
+                    .orElse(null);
+                if (submission != null) {
+                    submission.setStatus(Submission.Status.ERROR);
+                    submission.setErrorOutput("Execution failed: " + ex.getMessage());
+                    submissionRepository.save(submission);
+                }
+                return null;
+            });
+        } catch (Exception updateEx) {
+            log.error("Failed to mark submission {} as failed after execution error", submissionId, updateEx);
+        }
     }
 
     private record SubmissionContext(
