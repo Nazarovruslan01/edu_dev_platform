@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: edu-platform-db
+    environment:
+      POSTGRES_DB: edu_platform
+      POSTGRES_USER: edu_user
+      POSTGRES_PASSWORD: edu_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edu_user -d edu_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: edu-platform-backend
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/edu_platform
+      SPRING_DATASOURCE_USERNAME: edu_user
+      SPRING_DATASOURCE_PASSWORD: edu_pass
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required. Generate one with: openssl rand -hex 32}
+      EXECUTION_DOCKER_IMAGE: java-executor:21
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

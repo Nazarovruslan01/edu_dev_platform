@@ -1,0 +1,58 @@
+<idea-plugin>
+    <id>com.alanyaholidays.edu.intellij-plugin</id>
+    <name>Java Edu Platform</name>
+    <version>1.0.0</version>
+    <vendor>AlanyaHolidays</vendor>
+
+    <description><![CDATA[
+        IntelliJ plugin for Java Education Platform.
+        Load assignments, solve them in your IDE, and submit solutions directly.
+    ]]&gt;</description>
+
+    <change-notes><![CDATA[
+        Initial release with assignment loading and submission.
+    ]]&gt;</change-notes>
+
+    <idea-version since-build="241"/>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+    <depends>com.intellij.modules.java</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Java Edu"
+                     anchor="right"
+                     factoryClass="com.alanyaholidays.edu.plugin.ui.EduToolWindowFactory"
+                     icon="AllIcons.Actions.IntentionBulb"
+                     canCloseContents="false"/>
+
+        <applicationConfigurable
+            instance="com.alanyaholidays.edu.plugin.config.EduSettingsConfigurable"
+            id="com.alanyaholidays.edu.plugin.config.EduSettingsConfigurable"
+            displayName="Java Edu Platform"/>
+
+        <applicationService
+            serviceImplementation="com.alanyaholidays.edu.plugin.config.EduSettingsState"/>
+    </extensions>
+
+    <actions>
+        <action id="JavaEdu.OpenAssignments"
+               class="com.alanyaholidays.edu.plugin.actions.OpenAssignmentsAction"
+               text="Open Java Edu Assignments"
+               description="Open the assignments panel"
+               icon="AllIcons.Actions.IntentionBulb">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <add-to-group group-id="NavBarToolBar" anchor="last"/>
+        </action>
+
+        <action id="JavaEdu.SubmitSolution"
+               class="com.alanyaholidays.edu.plugin.actions.SubmitSolutionAction"
+               text="Submit Solution"
+               description="Submit current file as solution"
+               icon="AllIcons.Actions.Upload">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="MainToolBar" anchor="last"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl shift S"/>
+        </action>
+    </actions>
+</idea-plugin>

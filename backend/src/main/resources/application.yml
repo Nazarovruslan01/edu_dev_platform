@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: java-edu-platform
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/edu_platform
+    username: edu_user
+    password: edu_pass
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    show-sql: true
+    defer-datasource-initialization: true
+
+  sql:
+    init:
+      mode: always
+
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: 86400000
+
+execution:
+  timeout-ms: 10000
+  max-memory-mb: 256
+
+rate-limit:
+  max-requests: 10
+  window-minutes: 1
