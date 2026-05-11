@@ -7,6 +7,7 @@ import com.alanyaholidays.edu.platform.entity.User;
 import com.alanyaholidays.edu.platform.repository.UserRepository;
 import com.alanyaholidays.edu.platform.security.JwtUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -24,10 +25,6 @@ public class AuthService {
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.email())) {
-            throw new IllegalArgumentException("Email already registered");
-        }
-
         User user = User.builder()
             .email(request.email())
             .password(passwordEncoder.encode(request.password()))
@@ -36,7 +33,16 @@ public class AuthService {
             .role(User.Role.STUDENT)
             .build();
 
-        userRepository.save(user);
+        try {
+            userRepository.save(user);
+            userRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            // The DB UNIQUE constraint on users.email is the authoritative guard.
+            // A pre-check (existsByEmail) would create a TOCTOU race: two concurrent
+            // registrations with the same email could both pass the check before either
+            // inserts. Catching the constraint violation here makes it atomic.
+            throw new IllegalArgumentException("Email already registered");
+        }
 
         String token = jwtUtil.generateToken(user.getId(), user.getEmail(), user.getRole().name());
         return mapToAuthResponse(user, token);

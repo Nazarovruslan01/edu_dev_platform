@@ -17,7 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,71 +34,105 @@ public class SubmissionService {
     private final CodeExecutionService executionService;
     private final ObjectMapper objectMapper;
     private final ExecutionProgressService progressService;
+    private final TransactionTemplate transactionTemplate;
 
-    @Transactional
+    // Not @Transactional — code execution can take up to 10s; holding a DB connection
+    // that long exhausts the connection pool under concurrent load.
+    // Three explicit phases are used instead:
+    //   1. short transaction — validate + lock assignment + create submission
+    //   2. no transaction  — execute code (slow, external process)
+    //   3. short transaction — persist results
     public Submission submit(UUID userId, SubmissionRequest request) {
-        Assignment assignment = assignmentRepository.findById(request.assignmentId())
-            .orElseThrow(() -> new IllegalArgumentException("Assignment not found"));
+        SubmissionContext context = createSubmission(userId, request);
 
-        long attemptCount = submissionRepository.countByAssignmentIdAndUserId(assignment.getId(), userId);
-        if (attemptCount >= assignment.getMaxAttempts()) {
-            throw new IllegalStateException("Maximum attempts exceeded");
-        }
+        List<TestCaseResult> testResults = runTests(userId, context, request.code());
 
-        User user = userRepository.findById(userId)
-            .orElseThrow(() -> new IllegalArgumentException("User not found"));
-
-        Submission submission = Submission.builder()
-            .assignment(assignment)
-            .user(user)
-            .code(request.code())
-            .status(Submission.Status.RUNNING)
-            .build();
-
-        submission = submissionRepository.save(submission);
-
-        List<TestCaseResult> testResults = runTests(userId, assignment, request.code());
-        boolean allPassed = testResults.stream().allMatch(TestCaseResult::passed);
-
-        StringBuilder outputBuilder = new StringBuilder();
-        StringBuilder errorBuilder = new StringBuilder();
-        for (TestCaseResult result : testResults) {
-            if (result.actualOutput() != null && !result.actualOutput().isBlank()) {
-                outputBuilder.append(result.actualOutput()).append("\n");
-            }
-            if (result.errorOutput() != null && !result.errorOutput().isBlank()) {
-                errorBuilder.append(result.errorOutput()).append("\n");
-            }
-        }
-
-        submission.setOutput(outputBuilder.toString().trim());
-        submission.setErrorOutput(errorBuilder.toString().trim());
-        submission.setStatus(allPassed ? Submission.Status.PASSED : Submission.Status.FAILED);
-        submission.setScore(calculateScore(testResults));
-        submission.setFeedback(buildFeedback(testResults));
-
-        Submission saved = submissionRepository.save(submission);
+        Submission saved = finalizeSubmission(context.submissionId(), testResults);
 
         int passedCount = (int) testResults.stream().filter(TestCaseResult::passed).count();
         progressService.sendProgress(userId, ExecutionProgressMessage.finished(
-            assignment.getId().toString(), testResults.size(), passedCount, saved.getFeedback()
+            context.assignmentId().toString(), testResults.size(), passedCount, saved.getFeedback()
         ));
 
         return saved;
     }
 
-    private List<TestCaseResult> runTests(UUID userId, Assignment assignment, String code) {
-        List<TestCase> testCases = parseTestCases(assignment.getTestCases());
+    // Phase 1: validate attempt limit and create submission record.
+    // Uses a pessimistic write lock on the assignment row so that concurrent requests
+    // cannot both pass the attempt-count check before either inserts a submission.
+    private SubmissionContext createSubmission(UUID userId, SubmissionRequest request) {
+        return transactionTemplate.execute(status -> {
+            Assignment assignment = assignmentRepository.findByIdWithLock(request.assignmentId())
+                .orElseThrow(() -> new IllegalArgumentException("Assignment not found"));
+
+            long attemptCount = submissionRepository.countByAssignmentIdAndUserId(assignment.getId(), userId);
+            if (attemptCount >= assignment.getMaxAttempts()) {
+                throw new IllegalStateException("Maximum attempts exceeded");
+            }
+
+            User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+            Submission submission = submissionRepository.save(Submission.builder()
+                .assignment(assignment)
+                .user(user)
+                .code(request.code())
+                .status(Submission.Status.RUNNING)
+                .build());
+
+            // Extract all assignment data needed for test execution before the transaction
+            // closes, because the entity will be detached and lazy fields inaccessible.
+            return new SubmissionContext(
+                submission.getId(),
+                assignment.getId(),
+                assignment.getTestCases(),
+                assignment.getExpectedOutput()
+            );
+        });
+    }
+
+    // Phase 3: write results back — short transaction, no blocking I/O.
+    private Submission finalizeSubmission(UUID submissionId, List<TestCaseResult> testResults) {
+        return transactionTemplate.execute(status -> {
+            Submission submission = submissionRepository.findById(submissionId)
+                .orElseThrow(() -> new IllegalStateException("Submission not found: " + submissionId));
+
+            boolean allPassed = testResults.stream().allMatch(TestCaseResult::passed);
+
+            StringBuilder outputBuilder = new StringBuilder();
+            StringBuilder errorBuilder = new StringBuilder();
+            for (TestCaseResult result : testResults) {
+                if (result.actualOutput() != null && !result.actualOutput().isBlank()) {
+                    outputBuilder.append(result.actualOutput()).append("\n");
+                }
+                if (result.errorOutput() != null && !result.errorOutput().isBlank()) {
+                    errorBuilder.append(result.errorOutput()).append("\n");
+                }
+            }
+
+            submission.setOutput(outputBuilder.toString().trim());
+            submission.setErrorOutput(errorBuilder.toString().trim());
+            submission.setStatus(allPassed ? Submission.Status.PASSED : Submission.Status.FAILED);
+            submission.setScore(calculateScore(testResults));
+            submission.setFeedback(buildFeedback(testResults));
+
+            return submissionRepository.save(submission);
+        });
+    }
+
+    // Phase 2: runs test cases outside any transaction.
+    private List<TestCaseResult> runTests(UUID userId, SubmissionContext context, String code) {
+        List<TestCase> testCases = parseTestCases(context.testCasesJson());
         if (testCases.isEmpty()) {
             var execResult = executionService.execute(new CodeExecutionRequest(code, null));
-            boolean passed = checkSingleOutput(assignment, execResult);
+            boolean passed = checkSingleOutput(context.expectedOutput(), execResult);
             return List.of(new TestCaseResult(
                 "Default", null, null, execResult.output(), execResult.errorOutput(), passed
             ));
         }
 
         progressService.sendProgress(userId, ExecutionProgressMessage.started(
-            assignment.getId().toString(), testCases.size()
+            context.assignmentId().toString(), testCases.size()
         ));
 
         List<TestCaseResult> results = new ArrayList<>();
@@ -116,7 +150,7 @@ public class SubmissionService {
             ));
 
             progressService.sendProgress(userId, ExecutionProgressMessage.testCompleted(
-                assignment.getId().toString(), i + 1, testCases.size(),
+                context.assignmentId().toString(), i + 1, testCases.size(),
                 testName, passed, execResult.output(), execResult.errorOutput(), execResult.executionTimeMs()
             ));
         }
@@ -135,12 +169,12 @@ public class SubmissionService {
         }
     }
 
-    private boolean checkSingleOutput(Assignment assignment, CodeExecutionResponse execResult) {
+    private boolean checkSingleOutput(String expectedOutput, CodeExecutionResponse execResult) {
         if (!"SUCCESS".equals(execResult.status())) {
             return false;
         }
-        if (assignment.getExpectedOutput() != null && !assignment.getExpectedOutput().isBlank()) {
-            return execResult.output().trim().equals(assignment.getExpectedOutput().trim());
+        if (expectedOutput != null && !expectedOutput.isBlank()) {
+            return execResult.output().trim().equals(expectedOutput.trim());
         }
         return true;
     }
@@ -181,6 +215,13 @@ public class SubmissionService {
         return sb.toString().trim();
     }
 
+    private record SubmissionContext(
+        UUID submissionId,
+        UUID assignmentId,
+        String testCasesJson,
+        String expectedOutput
+    ) {}
+
     private record TestCaseResult(
         String name,
         String input,
@@ -188,6 +229,5 @@ public class SubmissionService {
         String actualOutput,
         String errorOutput,
         boolean passed
-    ) {
-    }
+    ) {}
 }
