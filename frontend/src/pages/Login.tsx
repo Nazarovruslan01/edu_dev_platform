@@ -1,7 +1,12 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { useApi } from '../hooks/useApi'
-import { useAuthStore } from '../store/authStore'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
+import { useApi } from '@/hooks/useApi'
+import { useAuthStore } from '@/store/authStore'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Code2 } from 'lucide-react'
 
 export default function Login() {
   const [isRegister, setIsRegister] = useState(false)
@@ -15,6 +20,8 @@ export default function Login() {
   const { request } = useApi()
   const setAuth = useAuthStore((state) => state.setAuth)
   const navigate = useNavigate()
+  const location = useLocation()
+  const from = (location.state as { from?: { pathname?: string } })?.from?.pathname ?? '/'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -40,80 +47,109 @@ export default function Login() {
         role: data.role,
       })
 
-      navigate('/')
-    } catch (err: any) {
-      setError(err.message)
+      navigate(from, { replace: true })
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Authentication failed')
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="container" style={{ maxWidth: '400px', padding: '2rem 1rem' }}>
-      <div className="card">
-        <h2 style={{ marginBottom: '1.5rem', textAlign: 'center' }}>
-          {isRegister ? 'Create Account' : 'Sign In'}
-        </h2>
-
-        {error && (
-          <div style={{ background: '#fee2e2', color: '#dc2626', padding: '0.75rem', borderRadius: '4px', marginBottom: '1rem' }}>
-            {error}
+    <div className="min-h-[calc(100vh-64px)] flex items-center justify-center bg-slate-50 px-4">
+      <Card className="w-full max-w-md shadow-lg">
+        <CardHeader className="text-center">
+          <div className="flex justify-center mb-2">
+            <Code2 className="h-8 w-8 text-blue-600" />
           </div>
-        )}
+          <CardTitle className="text-2xl">
+            {isRegister ? 'Create Account' : 'Welcome Back'}
+          </CardTitle>
+          <CardDescription>
+            {isRegister ? 'Start your Java learning journey' : 'Sign in to your account'}
+          </CardDescription>
+        </CardHeader>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {isRegister && (
-            <>
-              <input
-                type="text"
-                placeholder="First Name"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                required
-                style={{ padding: '0.75rem', borderRadius: '4px', border: '1px solid #ddd' }}
-              />
-              <input
-                type="text"
-                placeholder="Last Name"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                required
-                style={{ padding: '0.75rem', borderRadius: '4px', border: '1px solid #ddd' }}
-              />
-            </>
+        <CardContent>
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md text-sm mb-4">
+              {error}
+            </div>
           )}
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{ padding: '0.75rem', borderRadius: '4px', border: '1px solid #ddd' }}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={6}
-            style={{ padding: '0.75rem', borderRadius: '4px', border: '1px solid #ddd' }}
-          />
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Loading...' : isRegister ? 'Register' : 'Login'}
-          </button>
-        </form>
 
-        <p style={{ textAlign: 'center', marginTop: '1rem', fontSize: '0.875rem' }}>
-          {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
-          <button
-            onClick={() => setIsRegister(!isRegister)}
-            style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer' }}
-          >
-            {isRegister ? 'Sign In' : 'Register'}
-          </button>
-        </p>
-      </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {isRegister && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="firstName">First Name</Label>
+                  <Input
+                    id="firstName"
+                    placeholder="John"
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="lastName">Last Name</Label>
+                  <Input
+                    id="lastName"
+                    placeholder="Doe"
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="john@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+              />
+            </div>
+
+            <Button type="submit" className="w-full" disabled={loading}>
+              {loading ? 'Please wait...' : isRegister ? 'Create Account' : 'Sign In'}
+            </Button>
+          </form>
+
+          <p className="text-center text-sm text-slate-500 mt-4">
+            {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
+            <button
+              onClick={() => setIsRegister(!isRegister)}
+              className="text-blue-600 hover:underline font-medium"
+            >
+              {isRegister ? 'Sign In' : 'Register'}
+            </button>
+          </p>
+
+          {!isRegister && (
+            <p className="text-center text-xs text-slate-400 mt-3">
+              <Link to="/courses" className="hover:underline">Browse courses without signing in</Link>
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   )
 }

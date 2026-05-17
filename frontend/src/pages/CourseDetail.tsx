@@ -1,107 +1,189 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { useApi } from '../hooks/useApi'
-
-interface Lesson {
-  id: string
-  title: string
-  orderIndex: number
-  durationMinutes: number
-  isCompleted: boolean
-}
-
-interface CourseDetail {
-  id: string
-  title: string
-  description: string
-  videoUrl: string
-  lessons: Lesson[]
-}
+import { useParams, Link } from 'react-router-dom'
+import { CheckCircle2, Circle, Clock, FileCode2, BookOpen, ArrowLeft } from 'lucide-react'
+import { useApi } from '@/hooks/useApi'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import type { CourseDto, LessonSummaryDto, AssignmentDto } from '@/types'
 
 export default function CourseDetail() {
   const { id } = useParams<{ id: string }>()
-  const [course, setCourse] = useState<CourseDetail | null>(null)
+  const [course, setCourse] = useState<CourseDto | null>(null)
+  const [assignments, setAssignments] = useState<AssignmentDto[]>([])
+  const [activeLesson, setActiveLesson] = useState<LessonSummaryDto | null>(null)
   const [loading, setLoading] = useState(true)
-  const [activeLesson, setActiveLesson] = useState<Lesson | null>(null)
   const { request } = useApi()
 
   useEffect(() => {
     if (!id) return
-    request(`/courses/${id}`)
-      .then((data) => {
-        setCourse(data)
-        if (data.lessons?.length > 0) {
-          setActiveLesson(data.lessons[0])
+    Promise.all([
+      request(`/courses/${id}`),
+      request(`/assignments/course/${id}`).catch(() => []),
+    ])
+      .then(([courseData, assignmentData]) => {
+        setCourse(courseData)
+        setAssignments(assignmentData)
+        if (courseData.lessons?.length > 0) {
+          setActiveLesson(courseData.lessons[0])
         }
       })
       .finally(() => setLoading(false))
   }, [id])
 
-  if (loading) return <div className="container">Loading...</div>
-  if (!course) return <div className="container">Course not found</div>
+  if (loading) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-10">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 bg-slate-200 rounded w-1/3" />
+          <div className="h-64 bg-slate-200 rounded-lg" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!course) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-20 text-center">
+        <p className="text-slate-500">Course not found.</p>
+        <Button asChild className="mt-4"><Link to="/courses">Back to Courses</Link></Button>
+      </div>
+    )
+  }
+
+  const completedCount = course.lessons.filter((l) => l.isCompleted).length
 
   return (
-    <div className="container">
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.5rem' }}>
-        <div>
-          <h1 style={{ marginBottom: '1rem' }}>{course.title}</h1>
-          {activeLesson?.videoUrl ? (
-            <video
-              src={activeLesson.videoUrl}
-              controls
-              style={{ width: '100%', borderRadius: '8px', marginBottom: '1rem' }}
-            />
-          ) : (
-            <div
-              style={{
-                width: '100%',
-                aspectRatio: '16/9',
-                background: '#1e1e1e',
-                borderRadius: '8px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#666',
-                marginBottom: '1rem',
-              }}
-            >
-              Video not available
+    <div className="max-w-7xl mx-auto px-4 py-8">
+      <Link to="/courses" className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800 mb-6">
+        <ArrowLeft className="h-4 w-4" /> Back to Courses
+      </Link>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Main content */}
+        <div className="lg:col-span-2 space-y-4">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 mb-2">{course.title}</h1>
+            <div className="flex items-center gap-3 text-sm text-slate-500">
+              <span className="flex items-center gap-1">
+                <BookOpen className="h-4 w-4" />
+                {course.totalLessons} lessons
+              </span>
+              <span className="flex items-center gap-1">
+                <Clock className="h-4 w-4" />
+                {Math.round(course.totalDurationMinutes / 60)}h total
+              </span>
+              {completedCount > 0 && (
+                <Badge variant="success">
+                  {completedCount}/{course.totalLessons} completed
+                </Badge>
+              )}
             </div>
-          )}
-          <div className="card">
-            <h3 style={{ marginBottom: '0.5rem' }}>{activeLesson?.title || 'Select a lesson'}</h3>
-            <p style={{ color: '#666' }}>{course.description}</p>
           </div>
+
+          {/* Video player */}
+          <div className="rounded-xl overflow-hidden bg-slate-900 aspect-video flex items-center justify-center">
+            {course.videoUrl ? (
+              <video
+                src={course.videoUrl}
+                controls
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <div className="text-center text-slate-500">
+                <BookOpen className="h-12 w-12 mx-auto mb-2 text-slate-600" />
+                <p className="text-sm">
+                  {activeLesson ? 'No video for this lesson' : 'Select a lesson'}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Active lesson info */}
+          {activeLesson && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">{activeLesson.title}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm text-slate-500">{course.description}</p>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Assignments */}
+          {assignments.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <FileCode2 className="h-5 w-5 text-blue-600" />
+                  Coding Assignments
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {assignments.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between p-3 rounded-lg border hover:bg-slate-50">
+                    <div>
+                      <p className="text-sm font-medium text-slate-800">{a.title}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">{a.description?.slice(0, 80)}...</p>
+                      <div className="flex items-center gap-2 mt-1">
+                        {a.lastStatus && (
+                          <Badge
+                            variant={a.lastStatus === 'PASSED' ? 'success' : a.lastStatus === 'FAILED' ? 'destructive' : 'secondary'}
+                            className="text-xs"
+                          >
+                            {a.lastStatus}
+                          </Badge>
+                        )}
+                        <span className="text-xs text-slate-400">{a.attemptsUsed}/{a.maxAttempts} attempts</span>
+                      </div>
+                    </div>
+                    <Button asChild size="sm">
+                      <Link to={`/assignments/${a.id}/submit`}>Submit</Link>
+                    </Button>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
         </div>
 
+        {/* Lesson list sidebar */}
         <div>
-          <div className="card">
-            <h3 style={{ marginBottom: '1rem' }}>Lessons</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {course.lessons.map((lesson) => (
-                <button
-                  key={lesson.id}
-                  onClick={() => setActiveLesson(lesson)}
-                  style={{
-                    padding: '0.75rem',
-                    borderRadius: '4px',
-                    border: '1px solid #e5e5e5',
-                    background: activeLesson?.id === lesson.id ? '#eff6ff' : 'white',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
-                  <span>
-                    {lesson.orderIndex + 1}. {lesson.title}
-                  </span>
-                  {lesson.isCompleted && <span style={{ color: '#16a34a' }}>&#10003;</span>}
-                </button>
-              ))}
-            </div>
-          </div>
+          <Card className="sticky top-20">
+            <CardHeader>
+              <CardTitle className="text-base">Lessons</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="divide-y max-h-[60vh] overflow-y-auto">
+                {course.lessons.map((lesson, idx) => (
+                  <button
+                    key={lesson.id}
+                    onClick={() => setActiveLesson(lesson)}
+                    className={`w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-slate-50 transition-colors ${
+                      activeLesson?.id === lesson.id ? 'bg-blue-50' : ''
+                    }`}
+                  >
+                    {lesson.isCompleted ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                    ) : (
+                      <Circle className="h-4 w-4 text-slate-300 shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm font-medium truncate ${
+                        activeLesson?.id === lesson.id ? 'text-blue-600' : 'text-slate-700'
+                      }`}>
+                        {idx + 1}. {lesson.title}
+                      </p>
+                      {lesson.durationMinutes > 0 && (
+                        <p className="text-xs text-slate-400 mt-0.5">{lesson.durationMinutes} min</p>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>
